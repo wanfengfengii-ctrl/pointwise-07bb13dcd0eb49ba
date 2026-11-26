@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from exhibit_core import Problem
 from media.stream import AudibleBeat, same_sound
@@ -19,10 +19,16 @@ class HeardBeat:
     sequence: int
     audio: AudibleBeat
     origin: Origin | None
+    joint_receipt: dict | None = None
+    performed_here: bool | None = None
 
     def to_wire(self):
-        return {'sequence': self.sequence, 'audio': self.audio.to_wire(),
-                'origin': self.origin.to_wire() if self.origin is not None else None}
+        document = {'sequence': self.sequence, 'audio': self.audio.to_wire(),
+                    'origin': self.origin.to_wire() if self.origin is not None else None}
+        if self.joint_receipt is not None:
+            document['joint_receipt'] = self.joint_receipt
+            document['performed_here'] = self.performed_here
+        return document
 
 
 @dataclass(frozen=True)
@@ -60,13 +66,29 @@ def describe_beat(track, sequence, actual):
     return HeardBeat(sequence, actual, Origin(track.script_id, source.section_id, source.beat))
 
 
-def project_heard(state):
+def project_heard(state, marks=None):
     package = state.package
     track = package.track(state.selected_script) if state.selected_script is not None else None
-    beats = tuple(describe_beat(track, sequence, audio) for sequence, audio in enumerate(state.played, 1))
+    beats = []
+    for sequence, audio in enumerate(state.played, 1):
+        beat = describe_beat(track, sequence, audio)
+        mark = (marks or {}).get(sequence)
+        if mark is not None:
+            beat = replace(beat, **mark)
+        beats.append(beat)
     return HeardSnapshot(package.session_id, package.program_id, package.script_ids, state.selected_script,
-                         len(track.beats) if track is not None else None, beats)
+                         len(track.beats) if track is not None else None, tuple(beats))
 
 
-def read_heard(sessions, session_id):
-    return project_heard(sessions.read(session_id))
+def with_joint_marks(snapshot, marks):
+    if not marks:
+        return snapshot
+    beats = tuple(
+        replace(beat, **marks[beat.sequence]) if beat.sequence in marks else beat
+        for beat in snapshot.beats
+    )
+    return replace(snapshot, beats=beats)
+
+
+def read_heard(sessions, session_id, marks=None):
+    return project_heard(sessions.read(session_id), marks)

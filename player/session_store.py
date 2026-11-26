@@ -26,6 +26,7 @@ class SessionChange(Generic[Result]):
     result: Result
     append: AudibleBeat | None = None
     select: str | None = None
+    guard: object | None = None
 
 
 class LocalSessions:
@@ -60,6 +61,8 @@ class LocalSessions:
         with transaction(self.path, write=True) as db:
             state = self._load(db, session_id)
             change = operation(state)
+            if change.guard is not None:
+                change.guard(db, state)
             if change.append is not None:
                 db.execute('INSERT INTO actual_beats VALUES (?, ?, ?)',
                            (session_id, state.position + 1, json_text(change.append.to_wire())))

@@ -16,24 +16,25 @@ class AdvanceResult:
                 'beat': self.beat.to_wire() if self.beat is not None else None}
 
 
-def advance_session(sessions, session_id):
+def advance_session(sessions, session_id, guard=None):
     def advance(state):
         position = state.position
         track = None
         if state.selected_script is not None:
             track = state.package.track(state.selected_script)
             if position >= len(track.beats):
-                return SessionChange(AdvanceResult('finished', position))
+                return SessionChange(AdvanceResult('finished', position), guard=guard)
             audio = track.beats[position].audio
         else:
             first, second = state.package.tracks
             if position >= min(len(first.beats), len(second.beats)):
-                return SessionChange(AdvanceResult('waiting_for_choice', position))
+                return SessionChange(AdvanceResult('waiting_for_choice', position), guard=guard)
             audio = first.beats[position].audio
             if not same_sound(audio, second.beats[position].audio):
-                return SessionChange(AdvanceResult('waiting_for_choice', position))
+                return SessionChange(AdvanceResult('waiting_for_choice', position), guard=guard)
         sequence = position + 1
         played = describe_beat(track, sequence, audio)
-        return SessionChange(AdvanceResult('played', sequence, played), append=audio)
+        return SessionChange(AdvanceResult('played', sequence, played),
+                            append=audio, guard=guard)
 
     return sessions.apply(session_id, advance)

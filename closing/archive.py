@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from closing.eligibility import check_close_eligibility
 from closing.provenance import RecordBeat, build_record_beats
-from player.heard import read_heard
+from player.heard import read_heard, with_joint_marks
 
 
 @dataclass(frozen=True)
@@ -24,8 +24,13 @@ class ClosingRecord:
                 'selected_script': self.selected_script, 'beats': [beat.to_wire() for beat in self.beats]}
 
 
-def close_session(sessions, records, session_id):
+def close_session(sessions, records, session_id, mark_provider=None):
+    # Read playback first.  If settlement commits before this read, its beat is
+    # present and the subsequent mark read cannot miss it; if it commits later,
+    # eligibility sees an incomplete prefix and rejects closing.
     snapshot = read_heard(sessions, session_id)
+    marks = mark_provider(session_id) if mark_provider is not None else None
+    snapshot = with_joint_marks(snapshot, marks)
     check_close_eligibility(snapshot)
     contents = {'program_id': snapshot.program_id, 'selected_script': snapshot.selected_script,
                 'beats': [beat.to_wire() for beat in build_record_beats(snapshot)]}

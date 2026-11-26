@@ -1,14 +1,19 @@
-"""Run this project's full unittest suite from the repository root."""
+"""Run the original regression suite and joint-listen business checks."""
 import sys
 import unittest
 
+from joint_fixture import JointFixture
+
 
 def main():
-    suite = unittest.defaultTestLoader.discover('tests', top_level_dir='.')
+    loader = unittest.defaultTestLoader
+    original = loader.discover('tests', top_level_dir='.')
+    joint = loader.loadTestsFromTestCase(JointFixture)
+    suite = unittest.TestSuite([original, joint])
     if suite.countTestCases():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
     else:
-        print('No tests discovered in tests/', file=sys.stderr)
+        print('No tests discovered in tests/ or joint_fixture.py', file=sys.stderr)
         result = unittest.TestResult()
     for status, failed_cases in (
         ('FAIL', (test for test, _ in result.failures)),

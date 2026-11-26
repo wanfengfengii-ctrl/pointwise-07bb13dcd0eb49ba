@@ -10,9 +10,10 @@ from editorial.drafts import create_draft, get_draft, save_draft
 from editorial.revisions import start_revision
 from editorial.store import EditorialStore
 from exhibit_core import Problem, array, fields, json_text, text
+from joint.store import JointStore
 from media.assets import AssetStore
 from player.advance import advance_session
-from player.heard import read_heard
+from player.heard import read_heard, with_joint_marks
 from player.intake import receive_session
 from player.selection import choose_script
 from player.session_store import LocalSessions
@@ -34,8 +35,10 @@ def initialize_authoring(path):
 def initialize_site(path):
     sessions = LocalSessions(path)
     records = RecordStore(path)
+    joints = JointStore(path)
     sessions.initialize()
     records.initialize()
+    joints.initialize()
     return sessions, records
 
 
@@ -136,19 +139,53 @@ def build_authoring_handler(path):
 
 def build_site_handler(path):
     sessions, records = initialize_site(path)
+    joints = JointStore(path)
 
     def choose(document):
         fields(document, {'session_id', 'script_id'})
         return choose_script(sessions, text(document['session_id'], 'session_id'),
                              text(document['script_id'], 'script_id')).to_wire()
 
+    def advance(document):
+        session_id = _identifier(document, 'session_id')
+        return advance_session(
+            sessions, session_id, guard=joints.pending_guard(session_id)
+        ).to_wire()
+
+    def heard(identifier):
+        snapshot = read_heard(sessions, identifier)
+        snapshot = with_joint_marks(snapshot, joints.marks_for_session(identifier))
+        return snapshot.to_wire()
+
+    def close(document):
+        session_id = _identifier(document, 'session_id')
+        return close_session(
+            sessions, records, session_id, mark_provider=joints.marks_for_session
+        ).to_wire()
+
+    def joint_command(kind, document):
+        if kind == 'offer':
+            return joints.create_offer(document)
+        if kind == 'resolve':
+            return joints.resolve(document)
+        if kind == 'settle':
+            return joints.settle(document)
+        raise Problem(404, 'endpoint_not_found', 'Unknown joint service endpoint.')
+
+    def joint_query(kind, identifier):
+        if kind == 'outcome':
+            return joints.get_outcome(identifier)
+        raise Problem(404, 'endpoint_not_found', 'Unknown joint service endpoint.')
+
     return _build_handler({
         ('POST', 'intake', 0): (200, lambda body: receive_session(sessions, body).to_wire()),
-        ('POST', 'advance', 0): (200, lambda body: advance_session(sessions, _identifier(body, 'session_id')).to_wire()),
+        ('POST', 'advance', 0): (200, advance),
         ('POST', 'choose', 0): (200, choose),
-        ('GET', 'heard', 1): (200, lambda ident: read_heard(sessions, ident).to_wire()),
-        ('POST', 'close', 0): (200, lambda body: close_session(sessions, records, _identifier(body, 'session_id')).to_wire()),
+        ('GET', 'heard', 1): (200, heard),
+        ('POST', 'close', 0): (200, close),
         ('GET', 'lookup', 1): (200, lambda ident: lookup_record(records, ident).to_wire()),
+        ('POST', 'joint', 1): (200, joint_command),
+        ('GET', 'joint', 2): (200, joint_query),
     })
 
 
